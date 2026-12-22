@@ -3,9 +3,9 @@
 背景：guide 集 Show Notes 写「斯怡、机器坏人、404 三位」，但 _ROSTER_RE 只抓带角色
 前缀的名字，404 在散文里被漏掉，导致 base_k 被低估成 2，cam++ 分不出第 3 人。
 """
-import pytest
 
 from src.diarization.speaker_resolver import (
+    infer_base_k,
     parse_roster_with_roles,
     parse_stated_speaker_count,
 )
@@ -58,3 +58,12 @@ def test_roster_roles_preserved():
     roles = {n: r for r, n in roster}
     assert roles["斯怡Jins"] == "主持"
     assert roles["机器坏人"] == "嘉宾"
+
+
+def test_infer_base_k_adds_implicit_host_for_xiaoyuzhou_guests():
+    two_guests = [("嘉宾", "张三"), ("嘉宾", "李四")]
+    assert infer_base_k(two_guests, None, source="xiaoyuzhou") == 3
+    assert infer_base_k([("嘉宾", "张三")], None, source="xiaoyuzhou") == 2
+    assert infer_base_k([("主播", "甲"), ("嘉宾", "乙")], None, source="xiaoyuzhou") == 2
+    assert infer_base_k(two_guests, None, source="bilibili") == 2
+    assert infer_base_k([("", "匿名")], None, source="xiaoyuzhou") is None

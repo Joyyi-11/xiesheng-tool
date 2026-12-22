@@ -15,10 +15,10 @@ from src.processor.normalize import (
     count_quote_period,
     count_text,
     merge_repeat_chars,
+    normalize_cjk_halfwidth,
     normalize_cn_date,
     normalize_cn_number,
     normalize_en_punct,
-    normalize_cjk_halfwidth,
     normalize_markdown,
     normalize_orphan_punct,
     normalize_punct,
@@ -365,6 +365,48 @@ class TestCnNumber:
         assert normalize_cn_number("十一万五千") == "115000"
         assert normalize_cn_number("七十八") == "78"
         assert normalize_cn_number("五十五") == "55"
+
+    def test_skips_scale_units_after_arabic_digits(self):
+        # 阿拉伯数字后紧跟中文数量级单位（含可选空格）不得被拆成 20 0亿 / 200亿
+        for s in (
+            "20万亿美元",
+            "20 万亿美元",
+            "17万亿",
+            "17 万亿",
+            "100百万美元",
+            "5千亿市场",
+        ):
+            assert normalize_cn_number(s) == s, s
+            assert count_cn_number(s) == 0, s
+
+    def test_skips_bare_scale_words(self):
+        # 首字为 百/千/万/亿 的裸量级词是泛称单位，不是精确数量
+        for s in ("万亿美元", "百万元", "千亿赛道", "百亿补贴"):
+            assert normalize_cn_number(s) == s, s
+            assert count_cn_number(s) == 0, s
+
+    def test_preserves_wanyi_compound_unit(self):
+        # 合法中文读数搭配复合单位「万亿」应保留「万亿」，不展开成 120000亿
+        assert normalize_cn_number("一万亿美元") == "1万亿美元"
+        assert normalize_cn_number("十二万亿美元") == "12万亿美元"
+        assert normalize_cn_number("二十万亿规模") == "20万亿规模"
+        assert normalize_cn_number("12万亿美元") == "12万亿美元"
+        assert count_cn_number("12万亿美元") == 0
+
+    def test_ten_leading_still_converts(self):
+        # 只拦 百/千/万/亿 开头，「十」开头读数仍正常转换
+        assert normalize_cn_number("十亿用户") == "10亿用户"
+        assert normalize_cn_number("十万人") == "10万人"
+
+    def test_skips_spoken_price_and_decimal_partials(self):
+        # 口语价格/小数「三十九块九」「十二点五」不转成半截混合「39块九」
+        for s in ("三十九块九", "二十九块八", "十二点五"):
+            assert normalize_cn_number(s) == s
+            assert count_cn_number(s) == 0
+        # 整元价格与已规范小数不受影响
+        assert normalize_cn_number("一百九十九元") == "199元"
+        assert normalize_cn_number("39.9 元") == "39.9 元"
+        assert normalize_cn_number("三十九块") == "39块"
 
 
 class TestTurnTerminal:

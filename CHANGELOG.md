@@ -2,6 +2,34 @@
 
 本文件记录 `xiesheng-tool` 公开镜像的关键同步与变更。完整开发历史见私有仓 `lianyi-xiesheng`，公开仓为人工策展子集、非盲拷。
 
+## 2026-12-22 — 零 PyTorch 纯 ONNX 统一底座（Qwen3-ASR 0.6B）+ 多平台与本地文件 + 同屏点句阅读器 + rules v30
+
+来源：私有仓提交 `f796aad`（旧 PyTorch / FunASR 回退锚点 `901fb4c`）。
+
+### 核心升级
+
+1. **零 PyTorch 纯 ONNX 统一底座**
+   - 新增 `src/diarization/onnx_diarizer.py`：使用 `sherpa-onnx` 统一驱动 Silero VAD 与 `3D-Speaker ERes2Net` 声纹模型，滑窗切片全程在内存完成（消灭原 `diarize` 数千次临时 WAV 磁盘 I/O）。
+   - 主路顺序改为**先说话人分离、再按说话人边界切片送入 `Qwen3-ASR 0.6B INT8` 解码**（`src/transcriber/qwen3_transcriber.py`）：单人超 12s 段仅内部 VAD 细切、绝不跨换人边界；固化防截断参数 `max_total_len=1024 / max_new_tokens=512`；自动提取 Show Notes 专名热词（≤12 词）；每 20 段刷新断点续跑缓存。
+   - **63.36 分钟真实播客对账**：`probe` 耗时 141.28s → **56.33s**（快 2.51×）；分离总耗时 8m53s → **5m24s**（快 1.64×）；分离峰值内存 4.93 GB → **1.01 GB**（省 79.0%）；与原 WeSpeaker 0.5s 网格一致率 **97.63%**；Qwen3-ASR 0.6B 英文专名精确大小写召回 1.4% → **33.3%**（加热词 **38.5%+**）。
+   - 彻底移除已退役的 `src/transcriber/funasr_transcriber.py`、`src/server.py` 及对应旧测试（`tests/test_server.py`、`tests/test_transcriber.py`、`tests/test_speaker_align.py`）。
+
+2. **多平台与本地音视频一等入口**
+   - 同步 `src/scraper/{bilibili,x,youtube,local_file}.py`：B 站 playurl 直取、X 默认保留 ≤720p MP4、YouTube 严格分级「字幕优先」快车道（人工字幕直用；英文自动字幕仅非多人且过质检放行；中文自动字幕与多人访谈回退本地 Qwen3；`--force-asr` 强跳）、本地 `--file` 入口。
+
+3. **LongCut 风格免费本地同屏点句阅读器（`xiesheng --view`）**
+   - 新增 `src/viewer/{timeline.py,server.py,template.html}`：不污染 `.md` 排版，独立 `_timeline.json` 驱动左播右读、HTTP `Range` 206 流式播放、点击任意句或核心观点金句秒跳并高亮跟随；兼容存量老成稿自动重建时间轴。
+
+4. **v30 精校与确定性质量闸门**
+   - 同步 `rules.py`（`RULES_SPEC_VERSION = 30`）、`speech_noise.py`、`speech_audit.py`、`chinese_homophone.py`、`info_fidelity.py` 等完整精校工具链。
+
+### 刻意保留的差异
+
+- 公开仓不入库 `output/*.md`、`/.tmp/`、`/models/`、`/tools/pydeps/`、`output/**/*_timeline.json` 及私有 `SKILL.md` / `AGENTS.md`。
+- 未同步依赖私有 `scripts/oneoff/*.py` 的 3 个测试文件（`test_batch_manifest.py`、`test_fix_transcript_surface.py`、`test_phase_b_pipeline.py`）。
+- `.github/workflows/tests.yml` 暂未在本提交中改动（待维护者单独确认 CI 依赖与测试命令同步）。
+- 同步文件统一为 LF 行尾。
+
 ## 2026-10-12（一）— 术语表三态判据与确定性修复，rules v28
 
 来源：私有仓提交 `7000ab3` / `b9b5eb8`。起因：**「#28 术语表内联，我想要先考虑规则层面的解决，而不是个案补丁。这条规则写在哪里合适？」**

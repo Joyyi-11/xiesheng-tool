@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class EpisodeInfo:
-    """Xiaoyuzhou episode metadata scraped from the page."""
+    """Episode metadata scraped from the source page (小宇宙 / B 站 / X / YouTube)."""
     url: str
     title: str
     podcast_name: str
@@ -11,6 +11,11 @@ class EpisodeInfo:
     show_notes: str
     audio_url: str
     cover_url: str | None = None
+    # 音源标识：xiaoyuzhou 的 audio_url 是可直取直链；bilibili / x / youtube 没有稳定直链，
+    # 下载由各自 scraper 模块完成（见 main._fetch_audio）；local 表示本地音视频文件。
+    source: str = "xiaoyuzhou"
+    # 可选扩展元数据（如 YouTube 字幕轨清单、时长、本地媒体路径等），默认空字典保持兼容。
+    metadata: dict = field(default_factory=dict)
 
 
 @dataclass

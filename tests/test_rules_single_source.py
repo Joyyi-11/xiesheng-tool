@@ -13,7 +13,7 @@
 
 from src.processor import rules
 from src.processor.prompt import CLEAN_SYSTEM_PROMPT, STRUCT_SYSTEM_PROMPT
-from src.processor.session_edit import SESSION_SPEC_VERSION, SESSION_RULES
+from src.processor.session_edit import SESSION_RULES, SESSION_SPEC_VERSION
 
 
 def test_edit_opening_is_shared_and_listed_once():
@@ -68,14 +68,30 @@ def test_en_punct_and_repeat_rules_are_deterministic_backed():
 
 
 def test_fidelity_allows_filler_removal_with_conservation_judge():
-    """v24：EDIT_FIDELITY 必须开出「删口语噪音」例外口，且带信息量守恒判据。
+    """v24 开口删噪，v30 把判据从「信息量守恒」改成「信息点守恒」。
 
     回归背景（issue #2）：原文三条互相打架——FIDELITY 只准修正错字（堵住删噪）、
     FILLER 授权删除、REDO 把「重写表达」明确禁止。开了口子就必须同时给判据，
     否则会滑向「为通顺而压缩概要」。
+
+    v30（连漪 2026-10-26）：嘉宾说话本来就自我打断、同义复述，只删语气词读不成句，
+    所以允许按语义重组句式；但守恒对象必须从「字数」换成「信息点」，否则会掉回
+    2026 年那次「压成概要」的坑。
     """
     assert "口语噪音" in rules.EDIT_FIDELITY
-    assert "信息量守恒" in rules.EDIT_FIDELITY
+    assert "信息点守恒" in rules.EDIT_FIDELITY
+    # 允许改句式、禁止丢信息，两头都得写死
+    assert "句式" in rules.EDIT_FIDELITY
+    assert "数字" in rules.EDIT_FIDELITY and "否定" in rules.EDIT_FIDELITY
+
+
+def test_reorganize_rule_exists_and_is_bounded():
+    """v30：允许按语义重组，但必须在同一话轮内、且不能丢信息。"""
+    assert any("按语义重组" in t for t in rules.EDIT_RULES)
+    rule = next(t for t in rules.EDIT_RULES if "按语义重组" in t)
+    assert "同一话轮" in rule          # 不跨说话人
+    assert "info_fidelity" in rule      # 有可执行的核验手段
+    assert "判断强度" in rule           # 不可改判断强度
 
 
 def test_anchor_rule_reaches_both_links():

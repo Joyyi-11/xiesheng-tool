@@ -1,7 +1,8 @@
 # .env 含密钥，不提交
 .env
 
-# 输出目录：结构化文稿（*.md）入库，其余中间产物不入库
+# 输出目录：公开仓不入库任何生成文稿与中间产物
+output/*.md
 output/*.md.bak
 output/*.md.bak2
 output/*_handoff.json.bak
@@ -18,6 +19,7 @@ output/**/*.txt
 output/**/.work/
 output/**/result_cache.json
 output/lark-*
+output/**/*_timeline.json
 
 # 工具记忆
 .workbuddy/
@@ -36,10 +38,18 @@ build/
 .venv/
 .venv311/
 
-# 临时音频
+# 临时音频 / 视频
 *.wav
 *.mp3
 *.m4a
+*.mp4
+*.m4s
+
+# 临时实验目录、本地 ONNX 模型与隔离运行时（大体积，不入库）
+/.tmp/
+/models/
+/tools/pydeps/
+/tools/bin/
 
 # IDE
 .vscode/

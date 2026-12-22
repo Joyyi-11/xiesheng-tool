@@ -186,6 +186,31 @@ def parse_stated_speaker_count(show_notes: str) -> int | None:
     return max(counts) if counts else None
 
 
+_HOST_ROLES = frozenset({"主播", "主持", "主理"})
+_GUEST_ROLES = frozenset({"嘉宾", "客座"})
+
+
+def infer_base_k(
+    roster: list[tuple[str, str]],
+    stated_count: int | None,
+    *,
+    source: str = "xiaoyuzhou",
+) -> int | None:
+    """结合花名册角色与显式人数推断说话人数锚点 K。
+
+    小宇宙播客 Show Notes 常见「只列嘉宾、不写主播」：当存在 ≥1 位嘉宾且 0 位
+    主播/主持时自动 +1（补算漏掉的主播），避免三人对谈被低估成 2 人。
+    """
+    roster_count = len(roster)
+    if source == "xiaoyuzhou" and roster:
+        has_host = any(role in _HOST_ROLES for role, _ in roster)
+        has_guest = any(role in _GUEST_ROLES for role, _ in roster)
+        if has_guest and not has_host:
+            roster_count += 1
+    k_candidate = max(roster_count, stated_count or 0)
+    return k_candidate if k_candidate >= 2 else None
+
+
 def _cluster_signals(segments: list[dict]) -> dict[str, dict]:
     """汇总每簇信号：自称集合、主播标记计数、拼接全文。"""
     sig: dict[str, dict] = defaultdict(lambda: {"self_names": set(), "host_markers": 0, "text": []})

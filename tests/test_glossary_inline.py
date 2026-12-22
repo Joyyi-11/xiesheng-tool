@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """术语表三态判据（rules v28）的测试。
 
 判据与确定性修复共用 src.processor.glossary_inline 一份实现，
@@ -70,7 +69,7 @@ class TestClassify:
         """术语表写「通才（Generalist）」，正文只写「通才」——靠归一化定位。"""
         assert "通才" in term_variants("通才（Generalist）")
         # 若不做归一化，这条会被误判成 keep（与观点无关联）而留在术语表
-        kinds = {l.split("**")[1]: k for l, k, _ in classify_terms(MD)}
+        kinds = {line.split("**")[1]: k for line, k, _ in classify_terms(MD)}
         assert kinds["通才（Generalist）"] == "inline"
 
     def test_count_matches_verdict(self):
@@ -93,8 +92,8 @@ class TestInline:
         assert "  - **软技能。**" in new
         lines = new.splitlines()
         # 子条目必须紧跟在它所归属的那条观点之后
-        for n, l in enumerate(lines):
-            if l.startswith("- **第二条观点"):
+        for n, line in enumerate(lines):
+            if line.startswith("- **第二条观点"):
                 assert lines[n + 1].startswith("  - **软技能。**")
                 break
         else:
@@ -139,7 +138,7 @@ class TestPosition:
 
     def test_moved_before_questions(self):
         new = fix_glossary_position(self.WRONG)
-        order = [l.strip() for l in new.splitlines() if l.startswith("## ")]
+        order = [line.strip() for line in new.splitlines() if line.startswith("## ")]
         assert order == ["## 核心观点", "## 术语表", "## 问题与思考", "## 人物简介"]
 
     def test_idempotent(self):

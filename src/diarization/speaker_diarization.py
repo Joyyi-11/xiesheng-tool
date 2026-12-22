@@ -1,46 +1,115 @@
-"""Speaker diarization — assign speaker labels to transcribed segments."""
+"""说话人分离调度（纯 ONNX 底座，零 PyTorch 依赖）。"""
+
+from __future__ import annotations
 
 import logging
+import re
+from copy import copy
 from pathlib import Path
+
+import numpy as np
+
+from src.diarization import onnx_diarizer as od
 
 logger = logging.getLogger(__name__)
 
-
-def _get_diarize():
-    """Lazy import of the heavy `diarize` dependency (pyannote/torch stack).
-
-    Kept optional so the default SenseVoice path does not require it.
-    """
-    try:
-        from diarize import diarize
-    except ImportError as exc:  # pragma: no cover - depends on optional extra
-        raise RuntimeError(
-            "diarize 未安装。--model paraformer-large 与 --diarization wespeaker 路径需要它；"
-            "请安装可选依赖：pip install 'xiesheng[diarize]'"
-        ) from exc
-    return diarize
-
-SPEAKER_GAP = 0.2  # seconds — 同说话人碎片合并的间隔上限（0.5s→0.2s 收紧，
-# 避免把短停顿的相邻段拼成更长的段；跨说话人绝不合并，见 assign_speakers）
+SPEAKER_GAP = 0.2  # seconds — 同说话人碎片合并间隔上限（跨说话人绝不合并）
 
 
-def run_diarization(audio_path: Path, num_speakers: int | None = None) -> list[dict]:
-    """Run speaker diarization on an audio file.
+def _remap_subsegments(subs: list, index_map: list[int]) -> list:
+    """将按子集切片的 SubSegment.parent_idx 重映射回完整 speech 索引。"""
+    remapped = []
+    for sub in subs:
+        new_idx = index_map[sub.parent_idx]
+        if hasattr(sub, "model_copy"):
+            remapped.append(sub.model_copy(update={"parent_idx": new_idx}))
+        elif isinstance(sub, od.SubSegment):
+            remapped.append(od.SubSegment(start=sub.start, end=sub.end, parent_idx=new_idx))
+        else:
+            cloned = copy(sub)
+            cloned.parent_idx = new_idx
+            remapped.append(cloned)
+    return remapped
 
-    Returns list of dicts with start, end, speaker keys.
-    """
-    logger.info("Running speaker diarization on %s...", getattr(audio_path, "name", audio_path))
-    diarize_fn = _get_diarize()
-    result = diarize_fn(str(audio_path), num_speakers=num_speakers)
-    segments = [
-        {"start": seg.start, "end": seg.end, "speaker": seg.speaker}
-        for seg in result.segments
-    ]
+
+def _run_with_precomputed(
+    audio_path: Path,
+    num_speakers: int | None,
+    precomputed: dict,
+) -> list[dict]:
+    """复用 probe 阶段已提取的 VAD 与部分 embedding，只对剩余片段提特征后统一聚类。"""
+    speech = list(precomputed.get("speech") or [])
+    if not speech:
+        return []
+    kept_indices = list(precomputed.get("kept_indices") or [])
+    kept_set = set(kept_indices)
+    rem_indices = [i for i in range(len(speech)) if i not in kept_set]
+
+    probed_emb = np.asarray(precomputed["embeddings"])
+    probed_subs = _remap_subsegments(list(precomputed["subsegments"]), kept_indices)
+
+    if rem_indices:
+        remaining = [speech[i] for i in rem_indices]
+        rem_emb_raw, rem_subs_raw = od.extract_embeddings_onnx(audio_path, remaining)
+        rem_emb = np.asarray(rem_emb_raw)
+        rem_subs = _remap_subsegments(list(rem_subs_raw), rem_indices)
+        all_subs = probed_subs + rem_subs
+        if len(probed_emb) and len(rem_emb):
+            all_emb = np.vstack([probed_emb, rem_emb])
+        elif len(probed_emb):
+            all_emb = probed_emb
+        else:
+            all_emb = rem_emb
+    else:
+        all_subs = probed_subs
+        all_emb = probed_emb
+
+    if len(all_emb) == 0 or not all_subs:
+        return []
+
+    order = sorted(
+        range(len(all_subs)),
+        key=lambda i: (all_subs[i].start, all_subs[i].end, all_subs[i].parent_idx),
+    )
+    all_subs = [all_subs[i] for i in order]
+    all_emb = all_emb[order]
+
+    labels, _ = od.cluster_speakers(all_emb, num_speakers=num_speakers)
+    segments = od.build_diarization_segments(speech, all_subs, labels, all_emb)
     logger.info(
-        "Diarization done: %d speakers, %d segments",
-        result.num_speakers,
+        "ONNX diarization done (reused probe VAD+%d/%d segments): %d turns",
+        len(kept_indices),
+        len(speech),
         len(segments),
     )
+    return segments
+
+
+def run_diarization(
+    audio_path: str | Path,
+    num_speakers: int | None = None,
+    *,
+    precomputed: dict | None = None,
+) -> list[dict]:
+    """对音频运行纯 ONNX 说话人分离，返回 ``[{start, end, speaker}, ...]``。"""
+    path = Path(audio_path)
+    logger.info("Running ONNX speaker diarization on %s...", path.name)
+    if precomputed is not None:
+        return _run_with_precomputed(path, num_speakers, precomputed)
+
+    speech = od.run_vad_onnx(path)
+    if not speech:
+        return []
+    embeddings, subsegments = od.extract_embeddings_onnx(path, speech)
+    if len(embeddings) == 0 or not subsegments:
+        return [
+            {"start": seg.start, "end": seg.end, "speaker": "SPEAKER_00"}
+            for seg in speech
+        ]
+    labels, _ = od.cluster_speakers(embeddings, num_speakers=num_speakers)
+    segments = od.build_diarization_segments(speech, subsegments, labels, embeddings)
+    spk_cnt = len({s["speaker"] for s in segments})
+    logger.info("ONNX diarization done: %d speakers, %d turns", spk_cnt, len(segments))
     return segments
 
 
@@ -48,22 +117,11 @@ def assign_speakers(
     asr_segments: list[dict],
     diarization_segments: list[dict],
 ) -> list[dict]:
-    """Merge diarization speaker labels with ASR text segments.
-
-    Each asr_segment: {"text": ..., "start_time": ..., "end_time": ...}
-    Each diarization_segment: {"start": ..., "end": ..., "speaker": ...}
-
-    Returns a list of labeled utterance segments:
-    [{"speaker": ..., "text": ..., "start": ..., "end": ...}]
-
-    Complexity is near-linear: diarization segments are sorted once, and a moving
-    pointer skips segments that end before the current ASR segment starts.
-    """
+    """将说话人时间轴与 ASR 句段按最大重叠对齐（供 ``--refresh-diarization`` 使用）。"""
     dseg = sorted(diarization_segments, key=lambda d: d["start"])
     n = len(dseg)
     ptr = 0
 
-    # Assign best-overlap speaker to each ASR segment
     labeled = []
     for wseg in asr_segments:
         ws, we = wseg["start_time"], wseg["end_time"]
@@ -81,9 +139,6 @@ def assign_speakers(
             {"speaker": best_speaker, "text": wseg["text"], "start": ws, "end": we}
         )
 
-    # Merge consecutive same-speaker segments (with a small gap tolerance) into utterances
-    # 注意：仅在 speaker 完全相同时才合并；跨说话人绝不合并，防止两人问答被拼成
-    # 一段、LLM 只能按段首贴名（Vol.11 说话人错乱的直接成因）。
     merged = []
     for seg in labeled:
         if (
@@ -94,25 +149,23 @@ def assign_speakers(
             merged[-1]["text"] += " " + seg["text"]
             merged[-1]["end"] = seg["end"]
         else:
-            merged.append({"speaker": seg["speaker"], "text": seg["text"], "start": seg["start"], "end": seg["end"]})
-
+            merged.append(
+                {
+                    "speaker": seg["speaker"],
+                    "text": seg["text"],
+                    "start": seg["start"],
+                    "end": seg["end"],
+                }
+            )
     return merged
 
 
 def format_labeled_segments(segments: list[dict], max_line_chars: int = 1500) -> str:
-    """Format labeled utterance segments into the [SPEAKER_XX] text form.
-
-    每个逻辑 utterance 以 ``[SPEAKER_XX]`` 开头；段内文本按句（。！？；）换行，
-    避免单人节目合并后整段压成一行、超出 Read 工具 2000 字符行上限被截断。
-    仅在句末换行、不改变说话人归属，会话内校订仍可逐段贴名。
-    """
-    import re
-
+    """将带说话人标签的段格式化为 ``[SPEAKER_XX] 文本``，同段超长时按句折行。"""
     out: list[str] = []
     for seg in segments:
         tag = f"[{seg['speaker']}] "
         text = seg["text"]
-        # 按句切分（保留句末标点），再按 max_line_chars 折行，每行都带说话人标签
         chunks = re.split(r"(?<=。|！|？|；)", text)
         buf = ""
         for ch in chunks:
@@ -120,7 +173,6 @@ def format_labeled_segments(segments: list[dict], max_line_chars: int = 1500) ->
                 if buf:
                     out.append(tag + buf.strip())
                     buf = ""
-                # 单行本身过长（罕见）直接输出，下一行重新带标签
                 out.append(tag + ch.strip())
             else:
                 buf += ch

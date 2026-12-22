@@ -30,12 +30,20 @@ _TRANSIENT = (
 )
 
 
-def download_audio(url: str, output_dir: Path | None = None, stem: str | None = None) -> Path:
+def download_audio(
+    url: str,
+    output_dir: Path | None = None,
+    stem: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> Path:
     """Download audio file from URL. Returns path to downloaded file.
 
     ``stem`` 必须显式传入（通常为节目标题 safe_filename），禁止默认成
     ``podcast_audio``——否则 output/ 会堆满无法辨认的音频。仅在未传入时
     用 ``podcast`` 占位并打警告。
+
+    ``headers`` 追加到默认 UA 之上，供需要校验 Referer 的 CDN 使用
+    （B 站 bilivideo 直链不带 Referer 时部分节点回 403）。
 
     下载是原子的：先写 ``<dest>.part`` 临时文件，成功后 ``replace`` 到最终
     路径。这样中途失败（断连/超时）留下的半截文件不会在下次运行时被当作
@@ -64,12 +72,13 @@ def download_audio(url: str, output_dir: Path | None = None, stem: str | None = 
             logger.warning("已有音频无法读取时长，视为不完整并重新下载：%s（%s）", dest, exc)
 
     part = output_dir / f"{stem}{ext}.part"
+    request_headers = {"User-Agent": _UA, **(headers or {})}
     last_exc: Exception | None = None
     for attempt in range(1, DOWNLOAD_RETRIES + 1):
         try:
             with requests.get(
                 url,
-                headers={"User-Agent": _UA},
+                headers=request_headers,
                 stream=True,
                 timeout=(CONNECT_TIMEOUT, DOWNLOAD_TIMEOUT),
             ) as resp:
@@ -151,7 +160,7 @@ def get_duration_seconds(audio_path: Path) -> float:
 def _guess_extension(url: str) -> str:
     """Guess file extension from URL."""
     path = url.split("?")[0].rstrip("/")
-    for ext in (".mp3", ".m4a", ".wav", ".ogg", ".aac"):
+    for ext in (".mp3", ".m4a", ".m4s", ".mp4", ".wav", ".ogg", ".aac", ".flac", ".flv"):
         if path.endswith(ext):
             return ext
     return ".mp3"  # default

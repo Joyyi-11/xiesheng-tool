@@ -20,14 +20,19 @@ def _episode():
 
 
 class FakeTranscriber:
-    model_name = "sensevoice-small"
-
-    def can_force_num_speakers(self, duration_sec):
-        return False
+    model_name = "qwen3-asr"
 
     def transcribe(
-        self, audio_path, duration_sec=None, *, work_dir=None, jobs=1, num_speakers=None,
-        no_diarization=False, **kwargs,
+        self,
+        audio_path,
+        duration_sec=None,
+        *,
+        work_dir=None,
+        jobs=1,
+        speaker_segments=None,
+        hotwords="",
+        no_diarization=False,
+        **kwargs,
     ):
         return TranscriptResult(
             raw_text="正文。",
@@ -62,7 +67,7 @@ def test_api_degraded_output_is_not_cached_as_final(tmp_path, monkeypatch, capsy
         llm_mode="api",
         speakers=None,
         jobs=1,
-        model="sensevoice-small",
+        model="qwen3-asr",
     )
     llm_config = LLMConfig(
         api_key="key", base_url="https://example.test/v1", provider="qwen", model="qwen3.7-plus"
@@ -86,8 +91,6 @@ def test_api_degraded_output_is_not_cached_as_final(tmp_path, monkeypatch, capsy
         audio,
         llm_config,
     )
-    # 产物命名以 src.utils.episode_stem 为唯一事实源（<节目来源>-<本期节目名称>），
-    # 不要在测试里手写文件名——命名规则一改就会静默失配。
     output = tmp_path / f"{episode_stem(episode.podcast_name, episode.title)}.degraded.md"
     assert output.is_file()
     assert "> [WARN] 分块 1 校订失败" in output.read_text(encoding="utf-8")
@@ -95,23 +98,18 @@ def test_api_degraded_output_is_not_cached_as_final(tmp_path, monkeypatch, capsy
     assert not (tmp_path / ".work" / "result_cache.json").exists()
 
 
-def test_server_mode_does_not_accept_episode_urls(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["xiesheng", "--server", "https://example.com/episode"])
-    with pytest.raises(SystemExit) as exc:
-        main()
-    assert exc.value.code == 2
-
-
-def test_non_server_mode_requires_url(monkeypatch):
+def test_missing_input_requires_url_or_file(monkeypatch):
     monkeypatch.setattr("sys.argv", ["xiesheng"])
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == 2
 
 
-def test_server_mode_can_start_without_url(monkeypatch):
+def test_view_mode_can_start_without_url(monkeypatch):
     calls = []
-    monkeypatch.setattr("src.server.start_server", lambda **kwargs: calls.append(kwargs))
-    monkeypatch.setattr("sys.argv", ["xiesheng", "--server", "--server-port", "8900"])
+    monkeypatch.setattr("src.viewer.server.start_viewer", lambda out_dir, **kwargs: calls.append((out_dir, kwargs)))
+    monkeypatch.setattr("sys.argv", ["xiesheng", "--view", "--view-port", "8900", "--no-browser"])
     main()
-    assert calls == [{"port": 8900, "model_name": "sensevoice-small", "spk_max_seg_ms": 4000, "batch_size_s": 60}]
+    assert len(calls) == 1
+    assert calls[0][1]["port"] == 8900
+    assert calls[0][1]["open_browser"] is False

@@ -11,7 +11,7 @@ import re
 import sys
 from pathlib import Path
 
-from src.models.schemas import OutputDoc, KeyPoint, Keyword, QuestionItem, TermDef
+from src.models.schemas import KeyPoint, Keyword, OutputDoc, QuestionItem, TermDef
 from src.utils import TRANSCRIPT_HEADING, fmt_time, merge_same_speaker_blocks
 
 _TIMING_LABELS = {

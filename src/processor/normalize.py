@@ -4,11 +4,12 @@ These enforce project house-style rules that should apply regardless of whether
 the LLM post-processing step is used (e.g. when running with --llm-mode session and doing
 manual in-session editing).
 
-除 ``normalize_quotes``（转录落盘时调用）外，本模块还承载四条**纯机械**的成稿级
+除 ``normalize_quotes``（转录落盘时调用）外，本模块还承载五类**纯机械**的成稿级
 规范：``normalize_en_punct``（外文词后的半角标点转全角）、``merge_repeat_chars``
 （≥3 连同字合并，拟声与应答叠用除外）、``normalize_cn_date``（中文读数日期转
-阿拉伯数字）与 ``normalize_quote_period``（核心观点句末引用原话补句末标点）。
-四者合为 ``normalize_markdown``，供：
+阿拉伯数字）、``normalize_quote_period``（核心观点句末引用原话补句末标点），
+以及原文转录区的**口语噪音清洗**（委托 ``speech_noise.clean_transcript_block``：
+语气字分三档删除、口吃重复闭集合并、词级复读）。合为 ``normalize_markdown``，供：
 
     python -m src.processor.normalize "output/xxx.md"          # 干跑，只报改动数
     python -m src.processor.normalize "output/xxx.md" --apply  # 落盘（自动 .bak）
@@ -326,7 +327,7 @@ def normalize_orphan_punct(block: str) -> str:
             prev = out[-1].rstrip() if out else ""
             joinable = (
                 prev
-                and not prev[-1:] in _PUNCT_END
+                and prev[-1:] not in _PUNCT_END
                 and prev[-1:] not in "…”）」】"
                 and not re.match(r"^\s*([-*>#|]|\d+[.)、])", prev)
             )
@@ -380,9 +381,11 @@ _ONOMATOPOEIA = set(
     "淅沥潺汩呜哇唧啾嗷嚎咩哞嘭砰唰飕簌啵"
 )
 
-# 应答与语气叠用：三连承担语气强度（对对对＝强烈认同），删除会改变含义。
-# 这类不由机械脚本判，留给语义层（会话链路的 LLM）按上下文取舍。
-_INTERJECTION = set("对是好行中嗯哦啊哎唉噢唔哟咧")
+# 应答叠用：三连承担语气强度（对对对＝强烈认同）——在**非转录区**（摘要、核心
+# 观点等编辑文字）合并为一个即可；转录区的叠用由 ``speech_noise`` 单独处理。
+# 语气字（嗯哦啊哎唉噢哟咧）2026-10-26 已移出白名单：它们在书面稿里不承载信息，
+# 保留三连只会留下噪音。
+_INTERJECTION = set("对是好行中")
 
 _KEEP_REPEAT = _ONOMATOPOEIA | _INTERJECTION
 
@@ -532,6 +535,7 @@ def count_cn_date(text: str) -> int:
 #   - 「二百五」既含进位字又确为成语，列入黑名单整体跳过。
 _CN_RUN_RE = re.compile(r"[零一二三四五六七八九十百千万亿两]+")
 _CN_SCALE = frozenset("十百千万亿")          # 进位字：精确数量 ≥10 必含其一
+_CN_DIGIT_ONLY = frozenset("零一二三四五六七八九两")
 _CN_APPROX_PREFIX = frozenset("数近约上成超余")  # 概数前缀：其后读数不转
 _BLOCKLIST_Q = ("万一", "千万", "二百五")     # 两字非数量词（倘若/务必）+ 含进位字的成语
 _Q_SCALE = ("万", "亿")
@@ -553,16 +557,24 @@ def _cn_quantity_to_int(s: str) -> int | None:
             section += number * 10
             number = 0
         elif ch == "百":
+            if total == 0 and section == 0 and number == 0:
+                return None
             section += (1 if number == 0 else number) * 100
             number = 0
         elif ch == "千":
+            if total == 0 and section == 0 and number == 0:
+                return None
             section += (1 if number == 0 else number) * 1000
             number = 0
         elif ch == "万":
+            if section == 0 and number == 0:
+                return None
             section = (section + number) * 10000
             total += section
             section = number = 0
         elif ch == "亿":
+            if section == 0 and number == 0:
+                return None
             section = (section + number) * 100000000
             total += section
             section = number = 0
@@ -573,7 +585,9 @@ def _cn_quantity_to_int(s: str) -> int | None:
 
 def _cn_number_sub(m: re.Match[str]) -> str:
     run = m.group(0)
-    if run in _BLOCKLIST_Q or len(run) < 2:
+    # 汉语精确读数只有「十」允许省去前导「一」（十六/十亿）；以 百/千/万/亿 开头
+    # 多为「百万元」「千亿市场」「万亿美元」等裸量级词，直接跳过。
+    if run in _BLOCKLIST_Q or len(run) < 2 or run[0] in "百千万亿":
         return run
     # 只转含进位字的读数：精确中文数量 ≥10 必含 十/百/千/万/亿；
     # 概数「两三」「七八」等只由单字凑成、不含进位字，跳过（保留中文概数）。
@@ -584,7 +598,6 @@ def _cn_number_sub(m: re.Match[str]) -> str:
     #     贪心正则黏在一起，转出来会变成 100 / 300020万；
     #   - 含连续单字读数（两个数字字紧挨、中间无进位字）：「七八十」「两三百」「三四万」
     #     「一两千」是「X 或 Y」概数范围，不是单一数值，转成单值会丢掉区间。
-    _CN_DIGIT_ONLY = frozenset("零一二三四五六七八九两")
     _prev_digit = False
     _seen_scale = set()
     for _c in run:
@@ -613,9 +626,16 @@ def _cn_number_sub(m: re.Match[str]) -> str:
     if "亿万" in run:
         return run
     text, i = m.string, m.end()
-    # 概数前缀（数/近/约/上…）：「数百万」「近百」等保留中文读数
-    if m.start() > 0 and text[m.start() - 1] in _CN_APPROX_PREFIX:
-        return run
+    # 概数前缀（数/近/约/上…）：「数百万」「近百」等保留中文读数；
+    # 前接阿拉伯数字（含可选空格，如「20万亿」「20 万亿」「5百万」）说明中文是单位后缀，不转。
+    if m.start() > 0:
+        if text[m.start() - 1] in _CN_APPROX_PREFIX:
+            return run
+        j = m.start() - 1
+        while j >= 0 and text[j] in " \t":
+            j -= 1
+        if j >= 0 and text[j].isascii() and text[j].isdigit():
+            return run
     # 后接字符约束：末尾（无后接）→ 转；后接 月/日/号/年 → 交日期规则；
     # 后接其它非中文（拉丁/标点/数字）→ 不转（避免「十六 3 家」这类或孤立读数）。
     # 后接中文（量词/名词/助词）→ 转。
@@ -623,11 +643,15 @@ def _cn_number_sub(m: re.Match[str]) -> str:
         nxt = text[i]
         if nxt in "月日号年" or not _CJK_RE.match(nxt):
             return run
-    # 尾部 万/亿 作为单位保留（十二亿→12亿）；其余出整数（三百六十五→365）
-    tail = re.fullmatch(r"(.+?)([万亿])$", run)
+        # 口语小数/价格守卫：后接 块/毛/点 且再下一字为中文数字字（如「三十九块九」「十二点五」），
+        # 避免转成「39块九」「12点五」半截混合写法；「一百九十九元」「三十九块」无后续小数仍转。
+        if nxt in "块毛点" and i + 1 < len(text) and text[i + 1] in _CN_DIGIT_ONLY:
+            return run
+    # 尾部 万亿/万/亿 作为单位保留（十二万亿→12万亿、十二亿→12亿）；其余出整数（三百六十五→365）
+    tail = re.fullmatch(r"(.+?)(万亿|[万亿])$", run)
     if tail:
         head = _cn_quantity_to_int(tail.group(1))
-        return run if head is None else f"{head}{tail.group(2)}"
+        return run if (head is None or head <= 0) else f"{head}{tail.group(2)}"
     v = _cn_quantity_to_int(run)
     return run if v is None else str(v)
 
@@ -884,7 +908,16 @@ def _iter_blocks(md: str) -> list[tuple[str, str, str]]:
     return blocks
 
 
+_TRANSCRIPT_HEADS = ("## 原文转录", "## 全文转录")
+
+
 def _clean_block(block: str, head: str = "") -> str:
+    # 转录区先洗口语噪音（语气字 / 卡顿 / 词级复读），再走标点与数字规范：
+    # 顺序不能反——先删词会让原本被词隔开的标点撞在一起，交给后面的标点收敛兜住。
+    if head in _TRANSCRIPT_HEADS:
+        from src.processor.speech_noise import clean_transcript_block
+
+        block, _stats = clean_transcript_block(block)
     block = merge_repeat_chars(
         normalize_punct(
             normalize_cn_date(normalize_cn_number(normalize_en_punct(block)))
@@ -892,7 +925,7 @@ def _clean_block(block: str, head: str = "") -> str:
     )
     if head == _KEY_POINT_HEAD:
         block = normalize_quote_period(block)
-    elif head in ("## 原文转录", "## 全文转录"):
+    elif head in _TRANSCRIPT_HEADS:
         block = normalize_turn_terminal(block)
     return block
 
@@ -932,20 +965,24 @@ def count_changes(md: str) -> tuple[int, int]:
 
 
 def count_all(md: str) -> dict[str, int]:
-    """返回待改数量 ``{en_punct, repeat, cn_date, cn_number, quote_period, punct}``，``## Show Notes`` 不计入。
+    """返回待改数量 ``{en_punct, repeat, cn_date, cn_number, quote_period, punct, noise_*}``。
 
-    比 ``count_changes`` 多了日期、数量、引语句末标点与标点清理四项；单独开一个新
-    函数而非改旧签名，避免牵动 ``finish_phase_b`` / ``output_quality`` 等既有调用方。
+    比 ``count_changes`` 多了日期、数量、引语句末标点、标点清理与转录区口语噪音
+    五项；单独开一个新函数而非改旧签名，避免牵动 ``finish_phase_b`` /
+    ``output_quality`` 等既有调用方。``noise_*`` 只统计原文转录区——口语清洗的
+    作用域就只有那里。
     """
-    if not md:
-        return {
-            "en_punct": 0, "repeat": 0, "cn_date": 0, "cn_number": 0,
-            "quote_period": 0, "punct": 0,
-        }
-    out = {
+    empty = {
         "en_punct": 0, "repeat": 0, "cn_date": 0, "cn_number": 0,
         "quote_period": 0, "punct": 0,
+        "noise_pure_noise": 0, "noise_positional": 0, "noise_answer_redundant": 0,
+        "noise_stutter": 0, "noise_word_redup": 0,
     }
+    if not md:
+        return empty
+    from src.processor.speech_noise import count_speech_noise
+
+    out = dict(empty)
     for _raw, head, body in _iter_blocks(md):
         if head.startswith(_SKIP_SECTIONS):
             continue
@@ -957,12 +994,19 @@ def count_all(md: str) -> dict[str, int]:
         out["punct"] += count_punct(body)
         if head == _KEY_POINT_HEAD:
             out["quote_period"] += count_quote_period(body)
+        if head in _TRANSCRIPT_HEADS:
+            for k, v in count_speech_noise(body).items():
+                out[f"noise_{k}"] += v
     return out
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="成稿确定性规范化（外文词后半角标点转全角 + ≥3 连重复字合并 + 中文读数日期转阿拉伯数字 + 中文读数数量转阿拉伯数字 + 原文转录话轮末逗号转句号 + 核心观点引语句末标点，不调 LLM）"
+        description=(
+            "成稿确定性规范化（外文词后半角标点转全角 + ≥3 连重复字合并 + "
+            "中文读数日期转阿拉伯数字 + 中文读数数量转阿拉伯数字 + "
+            "原文转录话轮末逗号转句号 + 核心观点引语句末标点 + 原文转录区口语噪音清洗，不调 LLM）"
+        )
     )
     ap.add_argument("md_path", type=Path, help="成稿 .md 路径")
     ap.add_argument("--apply", action="store_true", help="写回文件（自动 .bak 备份）")
@@ -999,6 +1043,11 @@ def main() -> int:
     print(f"待转中文读数数量: {hits_number} 处")
     print(f"待补引语句末标点: {hits_quote} 处")
     print(f"待清标点缺陷(空格/堆叠/半角/错位): {hits_punct} 处")
+    noise_keys = [k for k in counts if k.startswith("noise_")]
+    noise_total = sum(counts[k] for k in noise_keys)
+    if noise_total:
+        detail = "、".join(f"{k[6:]} {counts[k]}" for k in noise_keys if counts[k])
+        print(f"待清转录区口语噪音: {noise_total} 处（{detail}）")
     if quote_manual:
         print(f"\n需人工判断的承接残句 {len(quote_manual)} 处（不自动补）：")
         for q in quote_manual:
@@ -1006,7 +1055,7 @@ def main() -> int:
 
     if (
         hits_en == 0 and hits_rp == 0 and hits_date == 0 and hits_number == 0
-        and hits_punct == 0 and not quote_fixable
+        and hits_punct == 0 and noise_total == 0 and not quote_fixable
     ):
         print("\n无需改动。")
         return 0

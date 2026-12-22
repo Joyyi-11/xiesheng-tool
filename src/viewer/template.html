@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>撷声 · 同屏点句阅读器</title>
+<style>
+  :root {
+    --bg: #f6f3ee;
+    --panel: #fffdf9;
+    --ink: #1e1d1a;
+    --muted: #6e6a63;
+    --line: #e4ddd2;
+    --accent: #b84b2a;
+    --accent-soft: #faeae4;
+    --active-bg: #fff2cc;
+    --active-border: #d49400;
+    --badge-bg: #efe9de;
+  }
+  [data-theme="dark"] {
+    --bg: #151412;
+    --panel: #1f1d1a;
+    --ink: #ede9e2;
+    --muted: #a39d92;
+    --line: #322e29;
+    --accent: #e07a55;
+    --accent-soft: #35211b;
+    --active-bg: #3b3117;
+    --active-border: #e5ad2d;
+    --badge-bg: #2b2722;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--ink); }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  header {
+    height: 52px; padding: 0 16px; display: flex; align-items: center; gap: 10px;
+    border-bottom: 1px solid var(--line); background: var(--panel); flex-shrink: 0;
+  }
+  .brand { font-weight: 700; letter-spacing: .04em; color: var(--accent); white-space: nowrap; }
+  select#epSelect {
+    flex: 1; max-width: 440px; height: 32px; padding: 0 8px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font-size: 13px;
+  }
+  input#searchBox {
+    width: 190px; height: 32px; padding: 0 10px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font-size: 13px;
+  }
+  .btn {
+    height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--panel); color: var(--ink); font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .badge { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: var(--badge-bg); color: var(--muted); white-space: nowrap; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #leftPane {
+    width: 42%; min-width: 300px; max-width: 65%; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto;
+  }
+  #mediaStage { width: 100%; background: #111; border-radius: 10px; overflow: hidden; min-height: 80px; display: flex; align-items: center; justify-content: center; }
+  #mediaStage video, #mediaStage iframe { width: 100%; aspect-ratio: 16 / 9; display: block; border: 0; }
+  #mediaStage audio { width: 100%; margin: 12px; }
+  .media-empty { color: #ccc; padding: 28px 16px; text-align: center; font-size: 13px; line-height: 1.6; }
+  .controls-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .speed-btn { padding: 3px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--ink); font-size: 12px; cursor: pointer; }
+  .speed-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .now-playing { font-size: 12px; color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+  .ep-meta h1 { font-size: 18px; line-height: 1.4; margin: 4px 0 6px; }
+  .ep-meta .src { font-size: 12px; color: var(--muted); }
+  .hint { font-size: 11px; color: var(--muted); }
+  #resizer { width: 5px; cursor: col-resize; background: transparent; flex-shrink: 0; }
+  #resizer:hover { background: var(--accent-soft); }
+  #rightPane { flex: 1; overflow-y: auto; padding: 20px 28px 80px; min-width: 0; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px 20px; margin-bottom: 16px;
+  }
+  .card h2 { font-size: 15px; margin: 0 0 10px; color: var(--accent); }
+  .card p, .card li { font-size: 14px; line-height: 1.75; }
+  .card ul, .card ol { margin: 0; padding-left: 20px; }
+  .card li { margin-bottom: 8px; }
+  .ts-chip {
+    display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 4px;
+    background: var(--accent-soft); color: var(--accent); font-size: 11px;
+    cursor: pointer; font-variant-numeric: tabular-nums; border: 0; vertical-align: middle;
+  }
+  .ts-chip:hover { filter: brightness(0.95); }
+  .turn { margin-bottom: 18px; line-height: 1.9; font-size: 15px; }
+  .speaker-tag {
+    display: inline-block; font-size: 12px; font-weight: 700; color: var(--accent);
+    background: var(--accent-soft); padding: 1px 7px; border-radius: 4px; margin-right: 6px;
+  }
+  .sent {
+    cursor: pointer; border-radius: 4px; padding: 1px 2px; transition: background .15s;
+  }
+  .sent:hover { background: var(--badge-bg); }
+  .sent.active { background: var(--active-bg); box-shadow: inset 0 -2px 0 var(--active-border); }
+  .sent.hit { outline: 1px solid var(--accent); }
+  .sent-ts { font-size: 10px; color: var(--muted); margin-right: 3px; font-variant-numeric: tabular-nums; user-select: none; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">撷声 · 阅读器</span>
+  <select id="epSelect"></select>
+  <span id="srcBadge" class="badge"></span>
+  <input id="searchBox" type="search" placeholder="搜句子关键词…">
+  <button id="followBtn" class="btn active" title="播放时自动滚动到当前句子">自动跟随</button>
+  <button id="modeBtn" class="btn" style="display:none"></button>
+  <button id="themeBtn" class="btn">深色</button>
+</header>
+<main>
+  <section id="leftPane">
+    <div id="mediaStage"><div class="media-empty">加载中…</div></div>
+    <div class="controls-row">
+      <button class="speed-btn" data-rate="0.75">0.75×</button>
+      <button class="speed-btn active" data-rate="1">1×</button>
+      <button class="speed-btn" data-rate="1.25">1.25×</button>
+      <button class="speed-btn" data-rate="1.5">1.5×</button>
+      <button class="speed-btn" data-rate="2">2×</button>
+      <span class="now-playing" id="timeLabel">00:00</span>
+    </div>
+    <div class="ep-meta">
+      <h1 id="epTitle"></h1>
+      <div class="src" id="epSource"></div>
+    </div>
+    <div class="hint">点击右侧任意句子或金句时间戳即可跳播｜快捷键：Space 播放/暂停，← / → 快退/快进 5 秒</div>
+  </section>
+  <div id="resizer"></div>
+  <section id="rightPane">
+    <div id="summaryCard" class="card" style="display:none"><h2>摘要</h2><div id="summaryBody"></div></div>
+    <div id="kpCard" class="card" style="display:none"><h2>核心观点（点金句时间戳跳播）</h2><div id="kpBody"></div></div>
+    <div id="glossaryCard" class="card" style="display:none"><h2>术语表</h2><div id="glossaryBody"></div></div>
+    <div id="qaCard" class="card" style="display:none"><h2>问题与思考</h2><div id="qaBody"></div></div>
+    <div id="introCard" class="card" style="display:none"><h2>人物简介</h2><div id="introBody"></div></div>
+    <div class="card"><h2>原文转录</h2><div id="transcriptBody"></div></div>
+  </section>
+</main>
+<script>
+const state = {
+  data: null,
+  playerMode: 'local', // 'local' | 'youtube' | 'bilibili'
+  ytPlayer: null,
+  ytReady: false,
+  mediaEl: null,
+  sentences: [],
+  activeId: null,
+  follow: true,
+  pollTimer: null,
+};
+
+const fmtTs = (sec) => {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return h ? `${h}:${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}` : `${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}`;
+};
+
+const esc = (s) => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const inlineMd = (s) => esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+
+function renderListMd(md, anchors) {
+  const lines = (md || '').split('\n');
+  let html = '<ul>';
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    const isSub = /^\s{2,}-/.test(raw);
+    const cleaned = line.replace(/^[-*]\s+|^\d+\.\s+/, '');
+    let rendered = inlineMd(cleaned);
+    if (anchors && anchors.length) {
+      for (const a of anchors) {
+        if (a.text && cleaned.includes(a.text)) {
+          rendered += `<button class="ts-chip" data-seek="${a.start}">▶ ${fmtTs(a.start)}</button>`;
+          break;
+        }
+      }
+    }
+    html += `<li style="${isSub ? 'margin-left:18px;list-style:circle;' : ''}">${rendered}</li>`;
+  }
+  return html + '</ul>';
+}
+
+function getCurrentTime() {
+  if (state.playerMode === 'youtube' && state.ytReady && state.ytPlayer) {
+    return state.ytPlayer.getCurrentTime() || 0;
+  }
+  if (state.mediaEl) return state.mediaEl.currentTime || 0;
+  return 0;
+}
+
+function seekTo(sec) {
+  const t = Math.max(0, Number(sec) || 0);
+  if (state.playerMode === 'youtube' && state.ytReady && state.ytPlayer) {
+    state.ytPlayer.seekTo(t, true);
+    state.ytPlayer.playVideo();
+  } else if (state.playerMode === 'bilibili') {
+    const tl = state.data.timeline;
+    const bvid = (tl.embed || {}).bvid;
+    const page = (tl.embed || {}).page || 1;
+    const stage = document.getElementById('mediaStage');
+    stage.innerHTML = `<iframe allowfullscreen src="https://player.bilibili.com/player.html?bvid=${encodeURIComponent(bvid)}&page=${page}&t=${Math.floor(t)}&autoplay=1"></iframe>`;
+  } else if (state.mediaEl) {
+    state.mediaEl.currentTime = t;
+    state.mediaEl.play().catch(() => {});
+  }
+  highlightAt(t);
+}
+
+function togglePlay() {
+  if (state.playerMode === 'youtube' && state.ytReady && state.ytPlayer) {
+    const st = state.ytPlayer.getPlayerState();
+    if (st === 1) state.ytPlayer.pauseVideo(); else state.ytPlayer.playVideo();
+  } else if (state.mediaEl) {
+    if (state.mediaEl.paused) state.mediaEl.play().catch(() => {}); else state.mediaEl.pause();
+  }
+}
+
+function setRate(rate) {
+  document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.rate) === rate));
+  if (state.playerMode === 'youtube' && state.ytReady && state.ytPlayer) {
+    state.ytPlayer.setPlaybackRate(rate);
+  } else if (state.mediaEl) {
+    state.mediaEl.playbackRate = rate;
+  }
+}
+
+function highlightAt(sec) {
+  document.getElementById('timeLabel').textContent = fmtTs(sec);
+  const sents = state.sentences;
+  if (!sents.length) return;
+  let lo = 0, hi = sents.length - 1, idx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sents[mid].start <= sec + 0.05) { idx = mid; lo = mid + 1; } else { hi = mid - 1; }
+  }
+  if (idx < 0) return;
+  const target = sents[idx];
+  if (target.id === state.activeId) return;
+  if (state.activeId) {
+    const prev = document.getElementById(state.activeId);
+    if (prev) prev.classList.remove('active');
+  }
+  state.activeId = target.id;
+  const el = document.getElementById(target.id);
+  if (el) {
+    el.classList.add('active');
+    if (state.follow) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+function loadYouTubeApi() {
+  if (window.YT && window.YT.Player) return Promise.resolve();
+  return new Promise(resolve => {
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { if (prev) prev(); resolve(); };
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(tag);
+  });
+}
+
+async function mountPlayer(tl, forceMode) {
+  const stage = document.getElementById('mediaStage');
+  const modeBtn = document.getElementById('modeBtn');
+  if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+  state.mediaEl = null;
+  state.ytPlayer = null;
+  state.ytReady = false;
+
+  const embed = tl.embed || {};
+  const hasLocal = !!tl.has_local_media;
+  let mode = forceMode;
+  if (!mode) {
+    if (embed.type === 'youtube' && embed.video_id) mode = 'youtube';
+    else if (embed.type === 'bilibili' && !hasLocal && embed.bvid) mode = 'bilibili';
+    else mode = 'local';
+  }
+  state.playerMode = mode;
+
+  if (embed.type === 'youtube' && embed.video_id && hasLocal) {
+    modeBtn.style.display = '';
+    modeBtn.textContent = mode === 'youtube' ? '切至本地音频' : '切至 YouTube';
+    modeBtn.onclick = () => mountPlayer(tl, mode === 'youtube' ? 'local' : 'youtube');
+  } else if (embed.type === 'bilibili' && embed.bvid && hasLocal) {
+    modeBtn.style.display = '';
+    modeBtn.textContent = mode === 'bilibili' ? '切至本地音频' : '切至 B 站内嵌';
+    modeBtn.onclick = () => mountPlayer(tl, mode === 'bilibili' ? 'local' : 'bilibili');
+  } else {
+    modeBtn.style.display = 'none';
+  }
+
+  if (mode === 'youtube' && embed.video_id) {
+    stage.innerHTML = '<div id="ytHolder"></div>';
+    await loadYouTubeApi();
+    state.ytPlayer = new YT.Player('ytHolder', {
+      videoId: embed.video_id,
+      playerVars: { rel: 0, modestbranding: 1 },
+      events: { onReady: () => { state.ytReady = true; } },
+    });
+    state.pollTimer = setInterval(() => highlightAt(getCurrentTime()), 250);
+  } else if (mode === 'bilibili' && embed.bvid) {
+    stage.innerHTML = `<iframe allowfullscreen src="https://player.bilibili.com/player.html?bvid=${encodeURIComponent(embed.bvid)}&page=${embed.page || 1}"></iframe>`;
+  } else if (hasLocal) {
+    if (tl.media_kind === 'video') {
+      stage.innerHTML = `<video controls preload="metadata" src="${esc(tl.media_url)}"></video>`;
+    } else {
+      stage.innerHTML = `<audio controls preload="metadata" src="${esc(tl.media_url)}"></audio>`;
+    }
+    state.mediaEl = stage.querySelector('video,audio');
+    state.mediaEl.addEventListener('timeupdate', () => highlightAt(state.mediaEl.currentTime));
+  } else {
+    stage.innerHTML = '<div class="media-empty">未检测到本地音视频文件（或可点击上方外链前往原平台播放）。<br>本集句级时间戳仍可浏览。</div>';
+  }
+}
+
+async function loadEpisode(id) {
+  const resp = await fetch(`/api/episode?id=${encodeURIComponent(id)}`);
+  if (!resp.ok) return;
+  const data = await resp.json();
+  state.data = data;
+  state.sentences = data.timeline.sentences || [];
+  state.activeId = null;
+
+  document.getElementById('epTitle').textContent = data.sections.title || data.timeline.title || id;
+  document.getElementById('epSource').textContent = data.sections.source_line || '';
+  document.getElementById('srcBadge').textContent = data.timeline.source || 'local';
+
+  const setCard = (cardId, bodyId, md, anchors) => {
+    const card = document.getElementById(cardId);
+    if (md && md.trim() && md.trim() !== '（无）') {
+      card.style.display = '';
+      document.getElementById(bodyId).innerHTML = (bodyId === 'summaryBody' || bodyId === 'introBody')
+        ? `<p>${inlineMd(md).replace(/\n+/g, '<br>')}</p>`
+        : renderListMd(md, anchors);
+    } else {
+      card.style.display = 'none';
+    }
+  };
+  setCard('summaryCard', 'summaryBody', data.sections.summary);
+  setCard('kpCard', 'kpBody', data.sections.key_points_md, data.timeline.anchors || []);
+  setCard('glossaryCard', 'glossaryBody', data.sections.glossary_md);
+  setCard('qaCard', 'qaBody', data.sections.questions_md);
+  setCard('introCard', 'introBody', data.sections.speaker_intro_md);
+
+  // Render transcript grouped by turn
+  const tBody = document.getElementById('transcriptBody');
+  const turns = new Map();
+  for (const s of state.sentences) {
+    if (!turns.has(s.turn)) turns.set(s.turn, { speaker: s.speaker, items: [] });
+    turns.get(s.turn).items.push(s);
+  }
+  let tHtml = '';
+  for (const turn of turns.values()) {
+    tHtml += '<div class="turn">';
+    if (turn.speaker) tHtml += `<span class="speaker-tag">${esc(turn.speaker)}</span>`;
+    for (const s of turn.items) {
+      tHtml += `<span class="sent" id="${s.id}" data-seek="${s.start}"><span class="sent-ts">${fmtTs(s.start)}</span>${esc(s.text)}</span> `;
+    }
+    tHtml += '</div>';
+  }
+  tBody.innerHTML = tHtml || '<p style="color:var(--muted)">暂无句级时间轴数据（请确认同名 _segments.json 存在）。</p>';
+
+  document.querySelectorAll('[data-seek]').forEach(el => {
+    el.addEventListener('click', () => seekTo(el.dataset.seek));
+  });
+
+  await mountPlayer(data.timeline);
+  const url = new URL(location.href);
+  url.searchParams.set('id', id);
+  history.replaceState(null, '', url);
+}
+
+async function init() {
+  const resp = await fetch('/api/episodes');
+  const payload = await resp.json();
+  const sel = document.getElementById('epSelect');
+  sel.innerHTML = (payload.episodes || []).map(e =>
+    `<option value="${esc(e.id)}">${e.has_segments || e.has_timeline ? '▶ ' : ''}${esc(e.title)}</option>`
+  ).join('');
+  const params = new URLSearchParams(location.search);
+  const initial = params.get('id') || payload.default_id;
+  if (initial) {
+    sel.value = initial;
+    await loadEpisode(initial);
+  }
+  sel.addEventListener('change', () => loadEpisode(sel.value));
+
+  document.querySelectorAll('.speed-btn').forEach(b => b.addEventListener('click', () => setRate(Number(b.dataset.rate))));
+  document.getElementById('followBtn').addEventListener('click', e => {
+    state.follow = !state.follow;
+    e.currentTarget.classList.toggle('active', state.follow);
+  });
+  document.getElementById('themeBtn').addEventListener('click', e => {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    document.documentElement.dataset.theme = dark ? '' : 'dark';
+    e.currentTarget.textContent = dark ? '深色' : '浅色';
+  });
+  document.getElementById('searchBox').addEventListener('input', e => {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll('.sent').forEach(el => {
+      el.classList.toggle('hit', !!q && el.textContent.toLowerCase().includes(q));
+    });
+    if (q) {
+      const first = document.querySelector('.sent.hit');
+      if (first) first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+    else if (e.code === 'ArrowLeft') { e.preventDefault(); seekTo(getCurrentTime() - 5); }
+    else if (e.code === 'ArrowRight') { e.preventDefault(); seekTo(getCurrentTime() + 5); }
+  });
+
+  // Resizable split pane
+  const resizer = document.getElementById('resizer');
+  const left = document.getElementById('leftPane');
+  let dragging = false;
+  resizer.addEventListener('mousedown', () => { dragging = true; document.body.style.userSelect = 'none'; });
+  window.addEventListener('mouseup', () => { dragging = false; document.body.style.userSelect = ''; });
+  window.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    const pct = Math.min(65, Math.max(24, (e.clientX / window.innerWidth) * 100));
+    left.style.width = `${pct}%`;
+  });
+}
+
+init();
+</script>
+</body>
+</html>

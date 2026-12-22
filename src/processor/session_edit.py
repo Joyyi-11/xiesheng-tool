@@ -92,10 +92,14 @@ def _build_session_rules() -> str:
         "被放错——确认尾句归属后再定标签。\n"
         f"{len(EDIT_RULES) + 3}. 摘要、核心观点、问题与思考、术语表、人物简介都只基于会话包内容生成，"
         "不编造原文没有的信息；只校订，不创作：不扩写观点、不补充背景、不总结替代原文。\n"
-        f"{len(EDIT_RULES) + 4}. 原文转录信息量硬线：保留原文全部事例、数字与对话原貌，口语长叙述"
-        "不得压缩成概要；校验器以「原文转录 ≥ 原始转录 50%」为硬线（低于 50% 判为过度删减）。若已触发，"
-        "用 `python -m src.processor.rebuild_transcript <会话包> -o <md>` 从会话包保真重建原文转录后再校订，"
-        "不要手工重写压缩版。\n"
+        f"{len(EDIT_RULES) + 4}. **原文转录的信息点硬线**（v30 改口径）：保留原文全部事例、数字、专名、"
+        "否定与判断强度——**但不必保留它的形式**。嘉宾说话有自我打断、同义复述、结构断裂，按语义重组成"
+        "通顺的书面句是本职，不是越界（「我觉得反而不是，就是但是我反而是觉得就是所有做这个的」→"
+        "「我反而觉得所有做这个的」）。**边界**：重组只能在同一话轮内进行、不得跨说话人；不得把多个"
+        "事例合并成一个、不得把具体数字换成「很多」、不得删掉否定、不得改变判断强度、不得补原文没有的"
+        "因果。校验器仍以「原文转录 ≥ 原始转录 50%」为防概要化的下限，但**判据从字数改为信息点**："
+        "重组完跑 `python -m src.processor.info_fidelity <_diarized.txt> <成稿.md>`，"
+        "逐轮核对丢失的数字/专名/实体/否定，有丢失就补回来。\n"
         f"{len(EDIT_RULES) + 5}. 禁止额外板块：不得生成「大纲」小节，也不得用 mermaid 画思维导图。"
         "输出结构严格以上方「输出结构」所列小节为准，不得增删小节。"
     )
@@ -242,11 +246,22 @@ def _is_plausible_self_name(y: str) -> bool:
     return False
 
 
-def validate_session_output(md_text: str, source_text: str = "") -> list[str]:
+def validate_session_output(
+    md_text: str,
+    source_text: str = "",
+    *,
+    audit_decisions: dict[str, str] | None = None,
+) -> list[str]:
     """Return a list of problems with ``md_text`` (empty list means OK).
 
     Structural checks only — content fidelity is up to the editor. ``source_text``
     is the labeled transcript for a light length sanity check.
+
+    ``audit_decisions``：传入即追加**口语噪音闸门**——转录区里确定性可清的残留
+    必须为 0，需语义判断的候选必须逐类留下裁决记录。判据不是密度阈值（播客时长
+    差几十倍，阈值必然既漏又误），而是「有没有未处置项」，见
+    ``src.processor.speech_audit.audit_status``。默认 ``None`` 只做结构校验，
+    以兼容存量稿；新集交付前应传入 ``.work/<prefix>_audit.json`` 的 decisions。
     """
     problems: list[str] = []
     sections = _split_sections(md_text)
@@ -651,6 +666,13 @@ def validate_session_output(md_text: str, source_text: str = "") -> list[str]:
                     _run = 0
                     _first = None
 
+    # 口语噪音闸门（2026-10-26 新增）：只在显式传入裁决表时启用，避免存量稿
+    # 批量校验时一片红。判据是「有无未处置项」，不是密度阈值。
+    if audit_decisions is not None:
+        from src.processor.speech_audit import audit_status
+
+        problems.extend(audit_status(md_text, decisions=audit_decisions))
+
     return problems
 
 
@@ -708,24 +730,44 @@ def _extract_source(line: str) -> str:
     return m.group(1).strip() if m else ""
 
 
-def _run_check(md_path: Path) -> None:
+def _run_check(md_path: Path, audit: bool = False) -> None:
     """校验已有 .md（运行 validate_session_output），打印问题后退出。
 
     供会话链路交付前自检：任何 .md 落盘后跑一遍，0 问题才交付，
     避免代码块未闭合等结构问题被遗漏（api 链路由 build_output_markdown
     纯函数保证无围栏，此检查主要兜 session 链路/手动稿）。
+
+    ``audit=True``：额外跑口语噪音闸门。裁决表取同名 ``.work/<prefix>_audit.json``
+    的 ``decisions``；文件不存在则视为「全部未裁决」，即新集必须先裁决才能过。
     """
     if not md_path.exists():
         print(f"错误：找不到文件 {md_path}", file=sys.stderr)
         sys.exit(1)
     md = md_path.read_text(encoding="utf-8")
-    problems = validate_session_output(md)
+    decisions: dict[str, str] | None = None
+    if audit:
+        decisions = _load_audit_decisions(md_path)
+    problems = validate_session_output(md, audit_decisions=decisions)
     if problems:
         print(f"校验未通过（{len(problems)} 项）：", file=sys.stderr)
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         sys.exit(2)
     print("校验通过。")
+
+
+def _load_audit_decisions(md_path: Path) -> dict[str, str]:
+    """读 ``output/.work/<prefix>_audit.json`` 的 decisions；缺失时返回空表。"""
+    import json
+
+    audit_path = md_path.parent / ".work" / f"{md_path.stem}_audit.json"
+    if not audit_path.exists():
+        return {}
+    try:
+        doc = json.loads(audit_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    return dict(doc.get("decisions") or {})
 
 
 def main() -> None:
@@ -736,6 +778,8 @@ def main() -> None:
                         help="会话输入包（<节目名>_diarized.txt）；与 --check 互斥")
     parser.add_argument("--check", type=Path,
                         help="校验已有 .md 文件（运行 validate_session_output 并打印问题），不调用 LLM")
+    parser.add_argument("--audit", action="store_true",
+                        help="与 --check 同用：额外跑口语噪音闸门（读 .work/<prefix>_audit.json 的裁决表）")
     parser.add_argument("-o", "--output", type=Path, help="输出 .md 路径（默认与包同名）")
     parser.add_argument("--prompt-only", action="store_true",
                         help="只生成可粘贴的会话提示词，不调用 LLM")
@@ -746,7 +790,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.check is not None:
-        _run_check(args.check)
+        _run_check(args.check, audit=args.audit)
         return
     if args.package is None:
         parser.error("必须提供 package（会话输入包）或 --check（校验已有 .md）")

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """术语表三态判定与确定性内联。
 
 规则出处：``rules.STRUCT_GLOSSARY``（v28 新增三态判据）。同一术语相对
@@ -81,8 +80,8 @@ def is_unedited(md: str) -> bool:
 def _top_and_sub(body: str) -> tuple[list[str], list[str]]:
     """拆出小节的顶级条目正文与缩进子条目。"""
     lines = body.splitlines()
-    top = [l for l in lines if _TOP_ITEM_RE.match(l)]
-    sub = [l for l in lines if _SUB_ITEM_RE.match(l)]
+    top = [line for line in lines if _TOP_ITEM_RE.match(line)]
+    sub = [line for line in lines if _SUB_ITEM_RE.match(line)]
     return top, sub
 
 
@@ -99,7 +98,7 @@ def classify_terms(md: str) -> list[tuple[str, str, int | None]]:
     gl = _section(md, "术语表")
     if not gl:
         return []
-    items = [l for l in gl[2].splitlines() if l.strip().startswith("- ")]
+    items = [line for line in gl[2].splitlines() if line.strip().startswith("- ")]
     if not items:
         return []
 
@@ -114,8 +113,8 @@ def classify_terms(md: str) -> list[tuple[str, str, int | None]]:
             subs.extend(sb)
     # 只取子条目的术语名做比对（去掉加粗内末尾的句号）
     sub_names: set[str] = set()
-    for l in subs:
-        m = _SUB_TERM_RE.match(l)
+    for sub_line in subs:
+        m = _SUB_TERM_RE.match(sub_line)
         if m:
             sub_names.add(re.sub(r"[。.]\s*$", "", m.group(1).strip()))
 
@@ -133,8 +132,8 @@ def classify_terms(md: str) -> list[tuple[str, str, int | None]]:
         # ② 可内联：术语名出现在某条顶级条目正文里 → 取首次出现那条
         hit: int | None = None
         for v in term_variants(term):
-            for i, l in enumerate(tops):
-                if v in l:
+            for i, top_line in enumerate(tops):
+                if v in top_line:
                     hit = i
                     break
             if hit is not None:
@@ -146,7 +145,7 @@ def classify_terms(md: str) -> list[tuple[str, str, int | None]]:
 def describe_target(md: str, idx: int) -> str:
     """把合并序号翻译成人话（核心观点第 N 条 / 问题与思考第 N 条）。"""
     kp = _section(md, "核心观点")
-    n = len([l for l in kp[2].splitlines() if _TOP_ITEM_RE.match(l)]) if kp else 0
+    n = len([line for line in kp[2].splitlines() if _TOP_ITEM_RE.match(line)]) if kp else 0
     if idx < n:
         return f"核心观点第 {idx + 1} 条"
     return f"问题与思考第 {idx - n + 1} 条"
@@ -181,11 +180,11 @@ def inline_glossary_terms(md: str) -> tuple[str, int, int]:
         # 定位「核心观点 + 问题与思考」的顶级条目在全文中的行号
         tops_pos: list[int] = []
         in_sec = False
-        for i, l in enumerate(lines):
-            if re.match(r"^##\s+", l):
-                in_sec = bool(re.match(r"^##\s+(核心观点|问题与思考)\s*$", l))
+        for i, line in enumerate(lines):
+            if re.match(r"^##\s+", line):
+                in_sec = bool(re.match(r"^##\s+(核心观点|问题与思考)\s*$", line))
                 continue
-            if in_sec and _TOP_ITEM_RE.match(l):
+            if in_sec and _TOP_ITEM_RE.match(line):
                 tops_pos.append(i)
         # 倒序插入，避免插入打乱后续行号
         for line, tgt in sorted(inl, key=lambda x: x[1] or 0, reverse=True):
@@ -212,13 +211,13 @@ def inline_glossary_terms(md: str) -> tuple[str, int, int]:
         body = gl[2]
         drop = {line for line, _ in dup} | {line for line, _ in inl}
         kept: list[str] = []
-        for l in body.splitlines():
-            if l in drop:
+        for line in body.splitlines():
+            if line in drop:
                 continue
-            kept.append(l)
+            kept.append(line)
         new_body = "\n".join(kept)
         # 术语表被清空 → 整节删除（v26：无残留硬术语时不写该节）
-        if not [l for l in kept if l.strip().startswith("- ")]:
+        if not [line for line in kept if line.strip().startswith("- ")]:
             md = md[: gl[0]] + md[gl[1]:]
             md = re.sub(r"\n{3,}", "\n\n", md)
         else:
@@ -260,8 +259,8 @@ def drop_empty_glossary(md: str) -> str:
     if not gl:
         return md
     valid = [
-        l for l in gl[2].splitlines()
-        if l.strip().startswith("- ") and _TERM_ITEM_RE.search(l)
+        line for line in gl[2].splitlines()
+        if line.strip().startswith("- ") and _TERM_ITEM_RE.search(line)
     ]
     if valid:
         return md
